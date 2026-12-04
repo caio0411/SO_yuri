@@ -45,7 +45,7 @@ Gerados durante a execução: `demanda.txt` (tempo de atendimento escrito pelo c
 
 ## Como funciona
 
-- **Escalonador:** round-robin cooperativo. Cada thread tem pilha e contexto próprios e devolve a CPU com `ceder()`, que faz `swapcontext` para o escalonador.
+- **Escalonador:** round-robin cooperativo. Cada thread tem pilha e contexto próprios e devolve a CPU com `ceder()`, que faz `swapcontext` para o escalonador. Antes disso, `ceder()` chama `sched_yield()` para liberar a CPU aos processos cliente e analista em vez de fazer espera ativa, o que evita a queda de desempenho em máquinas com poucos núcleos.
 - **Recepção:** cria cada cliente com `vfork` + `exec` e espera ele escrever `demanda.txt` e parar (`SIGSTOP`). Depois sorteia a prioridade (50% cada) e o coloca na fila, que tem no máximo 100 clientes.
 - **Atendente:** escolhe o cliente de prazo mais próximo (`chegada + paciência`) entre os que ainda podem sair satisfeitos. Acorda o cliente (`SIGCONT`), espera ele terminar e o `sem_atend` abrir, grava o PID no LNG protegido por `sem_block` e calcula a satisfação. A cada 10 atendimentos, acorda o Analista. Antes de terminar, acorda o Analista até o LNG ficar vazio.
 - **Analista:** nasce dormindo. Ao ser acordado, trava o LNG, imprime e apaga no máximo 10 PIDs, destrava e volta a dormir.

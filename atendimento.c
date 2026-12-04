@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <termios.h>
 #include <ucontext.h>
+#include <sched.h>
 #include <sys/wait.h>
 
 #define ARQ_DEMANDA "demanda.txt"
@@ -64,9 +65,14 @@ static void criar_thread(void (*funcao)(void))
     makecontext(&t->contexto, inicio_thread, 0);
 }
 
-/* A thread atual devolve a CPU para o escalonador (troca de contexto). */
+/* A thread atual devolve a CPU para o escalonador (troca de contexto).
+ * Quem cede esta esperando algo (cliente, semaforo, espaco na fila), entao
+ * o processo tambem libera a CPU do kernel com sched_yield(): assim os
+ * processos cliente e analista rodam antes, em vez de disputar a CPU com
+ * uma espera ativa. Faz muita diferenca em maquinas com poucos nucleos. */
 static void ceder(void)
 {
+    sched_yield();
     swapcontext(&threads[thread_atual].contexto, &contexto_escalonador);
 }
 
