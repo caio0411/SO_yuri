@@ -13,6 +13,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <signal.h>
@@ -107,7 +108,7 @@ static Cliente fila[MAX_FILA];
 static int tam_fila = 0;
 
 static int N, X;
-static int parar = 0;               /* 1 quando 's' foi apertado */
+static int parar = 0;               /* 1 quando 's' ou Ctrl+C foi apertado */
 static int recepcao_terminou = 0;
 static int atendidos = 0, satisfeitos = 0;
 
@@ -155,6 +156,47 @@ static int apertou_s(void)
     return 0;
 }
 
+/* ================================== Ctrl+C ================================== */
+
+static volatile sig_atomic_t interrompido = 0;
+static pid_t pid_principal;
+
+/* 1o Ctrl+C: pede para parar como o 's'. O programa termina pelo caminho
+ * normal: descarta a fila, imprime os PIDs do LNG, restaura o terminal e
+ * apaga os semaforos. 2o Ctrl+C: restaura o terminal e encerra na hora este
+ * processo e os filhos (mesmo grupo de processos).
+ * Os filhos ignoram o Ctrl+C (SIG_IGN e herdado no exec), senao um cliente
+ * morreria segurando o sem_atend e o Analista deixaria de imprimir. */
+static void tratar_ctrl_c(int sinal)
+{
+    (void)sinal;
+    if (getpid() != pid_principal) /* filho do vfork antes do exec: ignora */
+        return;
+    if (interrompido) {
+        if (termo_alterado)
+            tcsetattr(STDIN_FILENO, TCSANOW, &termo_original);
+        kill(0, SIGKILL);
+    }
+    interrompido = 1;
+}
+
+/* Trabalha na pasta do executavel: assim ./cliente, ./analista e os arquivos
+ * de troca sao achados mesmo que o programa seja chamado de outra pasta. */
+static void ir_para_pasta_do_programa(void)
+{
+    char caminho[4096];
+    ssize_t n = readlink("/proc/self/exe", caminho, sizeof(caminho) - 1);
+    if (n <= 0)
+        return;
+    caminho[n] = '\0';
+    char *barra = strrchr(caminho, '/');
+    if (barra == NULL || barra == caminho)
+        return;
+    *barra = '\0';
+    if (chdir(caminho) != 0)
+        perror("chdir"); /* segue na pasta atual */
+}
+
 /* ============================ Thread 2 - Recepcao ============================ */
 
 static void recepcao(void)
@@ -164,7 +206,7 @@ static void recepcao(void)
 
     int criados = 0;
     while (N == 0 || criados < N) {
-        if (N == 0 && apertou_s()) {
+        if (interrompido || (N == 0 && apertou_s())) {
             parar = 1;
             break;
         }
@@ -180,6 +222,7 @@ static void recepcao(void)
          * so faz exec), entao a criacao e mais rapida e sobra mais paciencia */
         pid_t pid = vfork();
         if (pid == 0) {
+            signal(SIGINT, SIG_IGN); /* Ctrl+C e tratado so pelo Atendimento */
             execl("./cliente", "cliente", NULL);
             perror("execl ./cliente");
             _exit(1);
@@ -266,7 +309,7 @@ static void esvaziar_lng(void)
 
 static void atendente(void)
 {
-    while (!parar) {
+    while (!parar && !interrompido) {
         if (tam_fila == 0) {
             if (recepcao_terminou)
                 break;
@@ -333,6 +376,9 @@ int main(int argc, char *argv[])
 
     clock_gettime(CLOCK_MONOTONIC, &t_inicio);
     srand(time(NULL) ^ getpid());
+    ir_para_pasta_do_programa();
+    pid_principal = getpid();
+    signal(SIGINT, tratar_ctrl_c);
 
     /* Limpa restos de execucoes anteriores */
     sem_unlink("/sem_atend");
@@ -342,6 +388,7 @@ int main(int argc, char *argv[])
     /* Cria o Analista e espera ele "dormir" */
     pid_t pid = fork();
     if (pid == 0) {
+        signal(SIGINT, SIG_IGN); /* Ctrl+C e tratado so pelo Atendimento */
         execl("./analista", "analista", NULL);
         perror("execl ./analista");
         _exit(1);
@@ -369,7 +416,7 @@ int main(int argc, char *argv[])
     criar_thread(atendente);
     escalonar();
 
-    /* Clientes que ficaram na fila (caso 's') sao descartados */
+    /* Clientes que ficaram na fila (caso 's' ou Ctrl+C) sao descartados */
     for (int i = 0; i < tam_fila; i++) {
         kill(fila[i].pid, SIGKILL);
         waitpid(fila[i].pid, NULL, 0);
@@ -388,6 +435,8 @@ int main(int argc, char *argv[])
     sem_unlink("/sem_block");
 
     double taxa = atendidos > 0 ? 100.0 * satisfeitos / atendidos : 0.0;
+    if (interrompido)
+        printf("\nInterrompido com Ctrl+C: clientes da fila descartados.\n");
     printf("\n===== Resultado =====\n");
     printf("Clientes atendidos:  %d\n", atendidos);
     printf("Clientes satisfeitos: %d\n", satisfeitos);

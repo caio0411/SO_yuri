@@ -41,15 +41,18 @@ clean:
 
 endif
 
+# Em glibc anterior a 2.34 (ex.: Ubuntu 20.04), sem_open/sem_wait ficam na
+# libpthread: se a ligacao falhar, tenta de novo com -pthread. Nenhuma pthread
+# e criada; a flag so liga a biblioteca dos semaforos.
 atendimento: atendimento.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -o $@ $< || $(CC) $(CFLAGS) -o $@ $< -pthread
 
 analista: analista.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -o $@ $< || $(CC) $(CFLAGS) -o $@ $< -pthread
 
 # Ligacao estatica deixa o exec do cliente mais rapido (sobra mais paciencia).
 # Se o sistema nao tiver a libc estatica, compila no modo normal.
 cliente: cliente.c
-	$(CC) $(CFLAGS) -static -o $@ $< || $(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -static -o $@ $< || $(CC) $(CFLAGS) -o $@ $< || $(CC) $(CFLAGS) -o $@ $< -pthread
 
 .PHONY: all run clean
